@@ -1,0 +1,185 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <title>Rivals Auto-Aim Prototype</title>
+  <style>
+    body {
+      margin: 0;
+      background: #111;
+      color: #fff;
+      font-family: Arial, sans-serif;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      height: 100vh;
+      overflow: hidden;
+    }
+    canvas {
+      background: #1e1e24;
+      border: 2px solid #444;
+      cursor: crosshair;
+    }
+    #hud {
+      margin-bottom: 10px;
+      font-size: 16px;
+    }
+    .on { color: #00ff88; font-weight: bold; }
+    .off { color: #ff4444; font-weight: bold; }
+  </style>
+</head>
+<body>
+
+  <div id="hud">
+    Move: <b>WASD</b> | Shoot: <b>Click / Space</b> | Toggle Auto-Aim: <b>E</b> | 
+    Status: <span id="status" class="on">AUTO-AIM ON</span> | Score: <span id="score">0</span>
+  </div>
+  <canvas id="game" width="800" height="500"></canvas>
+
+  <script>
+    const canvas = document.getElementById("game");
+    const ctx = canvas.getContext("2d");
+    const statusEl = document.getElementById("status");
+    const scoreEl = document.getElementById("score");
+
+    let aimbotOn = true;
+    let score = 0;
+    const keys = {};
+    const mouse = { x: 400, y: 250 };
+
+    const player = { x: 400, y: 250, radius: 15, speed: 4, angle: 0 };
+    const bullets = [];
+    const enemies = [];
+
+    // Spawn enemies
+    function spawnEnemy() {
+      const side = Math.floor(Math.random() * 4);
+      let x, y;
+      if (side === 0) { x = Math.random() * canvas.width; y = -20; }
+      if (side === 1) { x = canvas.width + 20; y = Math.random() * canvas.height; }
+      if (side === 2) { x = Math.random() * canvas.width; y = canvas.height + 20; }
+      if (side === 3) { x = -20; y = Math.random() * canvas.height; }
+      enemies.push({ x, y, radius: 15, speed: 1.8 });
+    }
+    setInterval(spawnEnemy, 1200);
+
+    // Controls
+    window.addEventListener("keydown", e => {
+      keys[e.key.toLowerCase()] = true;
+      if (e.key.toLowerCase() === "e") {
+        aimbotOn = !aimbotOn;
+        statusEl.textContent = aimbotOn ? "AUTO-AIM ON" : "AUTO-AIM OFF";
+        statusEl.className = aimbotOn ? "on" : "off";
+      }
+      if (e.code === "Space") shoot();
+    });
+    window.addEventListener("keyup", e => keys[e.key.toLowerCase()] = false);
+    canvas.addEventListener("mousemove", e => {
+      const rect = canvas.getBoundingClientRect();
+      mouse.x = e.clientX - rect.left;
+      mouse.y = e.clientY - rect.top;
+    });
+    canvas.addEventListener("mousedown", shoot);
+
+    function shoot() {
+      bullets.push({
+        x: player.x,
+        y: player.y,
+        vx: Math.cos(player.angle) * 10,
+        vy: Math.sin(player.angle) * 10
+      });
+    }
+
+    // Find closest enemy (Auto-Aim logic)
+    function getClosestEnemy() {
+      let closest = null;
+      let minDist = Infinity;
+      for (const enemy of enemies) {
+        const dist = Math.hypot(enemy.x - player.x, enemy.y - player.y);
+        if (dist < minDist) {
+          minDist = dist;
+          closest = enemy;
+        }
+      }
+      return closest;
+    }
+
+    // Game loop
+    function update() {
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+      // Move player
+      if (keys["w"] && player.y > 15) player.y -= player.speed;
+      if (keys["s"] && player.y < canvas.height - 15) player.y += player.speed;
+      if (keys["a"] && player.x > 15) player.x -= player.speed;
+      if (keys["d"] && player.x < canvas.width - 15) player.x += player.speed;
+
+      // Aim logic
+      const target = aimbotOn ? getClosestEnemy() : null;
+      if (target) {
+        player.angle = Math.atan2(target.y - player.y, target.x - player.x);
+        // Draw lock-on laser
+        ctx.strokeStyle = "rgba(0, 255, 136, 0.35)";
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.moveTo(player.x, player.y);
+        ctx.lineTo(target.x, target.y);
+        ctx.stroke();
+      } else {
+        player.angle = Math.atan2(mouse.y - player.y, mouse.x - player.x);
+      }
+
+      // Draw player
+      ctx.fillStyle = "#3498db";
+      ctx.beginPath();
+      ctx.arc(player.x, player.y, player.radius, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Update & draw bullets
+      ctx.fillStyle = "#f1c40f";
+      for (let i = bullets.length - 1; i >= 0; i--) {
+        const b = bullets[i];
+        b.x += b.vx;
+        b.y += b.vy;
+        ctx.beginPath();
+        ctx.arc(b.x, b.y, 4, 0, Math.PI * 2);
+        ctx.fill();
+
+        if (b.x < 0 || b.x > canvas.width || b.y < 0 || b.y > canvas.height) {
+          bullets.splice(i, 1);
+        }
+      }
+
+      // Update & draw enemies
+      ctx.fillStyle = "#e74c3c";
+      for (let i = enemies.length - 1; i >= 0; i--) {
+        const e = enemies[i];
+        const angle = Math.atan2(player.y - e.y, player.x - e.x);
+        e.x += Math.cos(angle) * e.speed;
+        e.y += Math.sin(angle) * e.speed;
+
+        ctx.beginPath();
+        ctx.arc(e.x, e.y, e.radius, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Check bullet hit
+        for (let j = bullets.length - 1; j >= 0; j--) {
+          const b = bullets[j];
+          if (Math.hypot(b.x - e.x, b.y - e.y) < e.radius + 4) {
+            enemies.splice(i, 1);
+            bullets.splice(j, 1);
+            score += 10;
+            scoreEl.textContent = score;
+            break;
+          }
+        }
+      }
+
+      requestAnimationFrame(update);
+    }
+
+    update();
+  </script>
+</body>
+</html>
